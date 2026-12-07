@@ -6,6 +6,7 @@ import { getPollCountsForMessages } from "@/lib/polls";
 import { getLocalityPushReach } from "@/lib/push";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { formatMessageDate } from "@/lib/format";
+import { isPastActivity } from "@/lib/announcement-expiry";
 import type { Message } from "@/lib/types";
 import { isNationalLocality } from "@/lib/types";
 import { deleteComunicadoAction } from "./actions";
@@ -94,6 +95,16 @@ export default async function AdminComunicadosPage() {
                 {m.subject && (
                   <div className="mt-0.5 text-[11px] font-medium uppercase tracking-wide text-amber">
                     {m.subject}
+                  </div>
+                )}
+                {m.activity_date && (
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    Actividad: {formatMessageDate(m.activity_date)}
+                    {isPastActivity(m) && (
+                      <span className="ml-1.5 rounded bg-black/[0.06] px-1.5 py-0.5 font-semibold">
+                        Ya no se muestra en la app
+                      </span>
+                    )}
                   </div>
                 )}
                 <div className="mt-0.5 line-clamp-1 text-[12px] text-muted">

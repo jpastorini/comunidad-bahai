@@ -30,6 +30,12 @@ export type Message = {
    * resto. Migración 048.
    */
   ask_confirmation?: boolean;
+  /**
+   * Día de la actividad que anuncia (el último si dura varios). Desde el
+   * día siguiente se oculta de la lista del creyente y del Inicio; null
+   * = no vence. Migración 095, ver `lib/announcement-expiry.ts`.
+   */
+  activity_date?: string | null;
 };
 
 export type MessageAudience = "todos" | "creyentes";

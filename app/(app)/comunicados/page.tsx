@@ -5,6 +5,7 @@ import { HashRedirect } from "@/components/comunicados/HashRedirect";
 import { GoldHeader } from "@/components/GoldHeader";
 import { AEL_SEGMENTS, SegmentedNav } from "@/components/SegmentedNav";
 import { requireMember } from "@/lib/auth";
+import { isPastActivity, todayMontevideo } from "@/lib/announcement-expiry";
 import { getLocalAnnouncements } from "@/lib/data";
 import { getMyMessageReads, isNewForReader } from "@/lib/message-reads";
 import { getMyPollVotes, getPollsForMessages } from "@/lib/polls";
@@ -21,9 +22,10 @@ export const revalidate = 60;
 export default async function ComunicadosPage({
   searchParams,
 }: {
-  searchParams: { ocultos?: string };
+  searchParams: { ocultos?: string; pasados?: string };
 }) {
-  const showHidden = searchParams.ocultos === "1";
+  const showPast = searchParams.pasados === "1";
+  const showHidden = !showPast && searchParams.ocultos === "1";
   const [session, announcements] = await Promise.all([
     requireMember("/comunicados"),
     getLocalAnnouncements(),
@@ -49,9 +51,21 @@ export default async function ComunicadosPage({
   const hiddenIds = new Set(
     [...reads.values()].filter((r) => r.hidden_at).map((r) => r.message_id)
   );
-  const visible = announcements.filter((m) =>
-    showHidden ? hiddenIds.has(m.id) : !hiddenIds.has(m.id)
+  // 095: los que anuncian una actividad que ya pasó salen solos de la
+  // lista (de la AEL y de la AEN) y viven en "Comunicados pasados". El
+  // link directo sigue abriendo cada uno.
+  const today = todayMontevideo();
+  const pastIds = new Set(
+    announcements.filter((m) => isPastActivity(m, today)).map((m) => m.id)
   );
+  const visible = announcements.filter((m) =>
+    showPast
+      ? pastIds.has(m.id)
+      : !pastIds.has(m.id) &&
+        (showHidden ? hiddenIds.has(m.id) : !hiddenIds.has(m.id))
+  );
+  const hiddenCount = [...hiddenIds].filter((id) => !pastIds.has(id)).length;
+  const browsing = showHidden || showPast;
 
   return (
     <>
@@ -65,9 +79,11 @@ export default async function ComunicadosPage({
       {/* Buscador y lista van juntos: el filtrado es del navegador. */}
       <ComunicadosSearch
         emptyText={
-          showHidden
-            ? "No ocultaste ningún comunicado."
-            : "Aún no hay comunicados publicados."
+          showPast
+            ? "No hay comunicados de actividades pasadas."
+            : showHidden
+              ? "No ocultaste ningún comunicado."
+              : "No hay comunicados vigentes."
         }
         items={visible.map((m, i) => {
           const read = reads.get(m.id) ?? null;
@@ -90,18 +106,37 @@ export default async function ComunicadosPage({
           };
         })}
         footer={
-          // La salida y la vuelta de los ocultos. Aparece solo si hay
-          // alguno: si nadie ocultó nada, el link no dice nada.
-          (hiddenIds.size > 0 || showHidden) && (
-            <div className="mt-6 text-center">
-              <Link
-                href={showHidden ? "/comunicados" : "/comunicados?ocultos=1"}
-                className="text-[12px] font-semibold text-muted hover:text-dark"
-              >
-                {showHidden
-                  ? "← Volver a mis comunicados"
-                  : `Ver ocultos (${hiddenIds.size})`}
-              </Link>
+          // La salida y la vuelta de los ocultos y de los pasados. Cada
+          // link aparece solo si hay algo detrás.
+          (browsing || hiddenCount > 0 || pastIds.size > 0) && (
+            <div className="mt-6 flex justify-center gap-5 text-center">
+              {browsing ? (
+                <Link
+                  href="/comunicados"
+                  className="text-[12px] font-semibold text-muted hover:text-dark"
+                >
+                  ← Volver a mis comunicados
+                </Link>
+              ) : (
+                <>
+                  {pastIds.size > 0 && (
+                    <Link
+                      href="/comunicados?pasados=1"
+                      className="text-[12px] font-semibold text-muted hover:text-dark"
+                    >
+                      Comunicados pasados ({pastIds.size})
+                    </Link>
+                  )}
+                  {hiddenCount > 0 && (
+                    <Link
+                      href="/comunicados?ocultos=1"
+                      className="text-[12px] font-semibold text-muted hover:text-dark"
+                    >
+                      Ver ocultos ({hiddenCount})
+                    </Link>
+                  )}
+                </>
+              )}
             </div>
           )
         }

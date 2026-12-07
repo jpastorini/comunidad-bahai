@@ -18,6 +18,7 @@ import { chatFailure } from "./chat-errors";
 import { CALENDAR_KINDS, effectiveEventColor } from "./calendar-kinds";
 import { feastCelebration } from "./feast-schedule";
 import { to24h } from "./format";
+import { todayMontevideo } from "./announcement-expiry";
 import { createSupabaseServer, isSupabaseConfigured } from "./supabase/server";
 import {
   seedActivities,
@@ -84,7 +85,8 @@ export async function getLocalAnnouncements(): Promise<Message[]> {
   const { data, error } = await supabase
     .from("messages")
     .select(
-      "id, date, title, excerpt, full_text, is_new, source, subject, pdf_url, image_url, ask_confirmation"
+      // "*": anda con y sin la 095 (`activity_date`).
+      "*"
     )
     // Los de la Asamblea Local y los de la Nacional en la misma lista
     // (057). No hace falta filtrar por localidad: la RLS de `messages`
@@ -110,7 +112,8 @@ export async function getLocalAnnouncement(id: string): Promise<Message | null> 
   const { data, error } = await supabase
     .from("messages")
     .select(
-      "id, date, title, excerpt, full_text, is_new, source, subject, pdf_url, image_url, ask_confirmation"
+      // "*": anda con y sin la 095 (`activity_date`).
+      "*"
     )
     .eq("id", id)
     .in("source", ["asamblea_local", "asamblea_nacional"])
@@ -126,17 +129,24 @@ export async function getLocalAnnouncement(id: string): Promise<Message | null> 
 export async function getLatestLocalAnnouncement(): Promise<Message | null> {
   if (!isSupabaseConfigured()) return seedFeaturedLocalAnnouncement;
   const supabase = createSupabaseServer();
-  const { data } = await supabase
-    .from("messages")
-    .select("id, date, title, excerpt, is_new, source")
-    // El más reciente de las DOS instituciones (057): un comunicado
-    // nacional puede ser lo más importante que llegó esta semana y, si
-    // esto filtrara solo los locales, no asomaría nunca en el Inicio.
-    // Quién lo firma lo dice el rótulo de la tarjeta.
-    .in("source", ["asamblea_local", "asamblea_nacional"])
-    .order("date", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // El más reciente de las DOS instituciones (057): un comunicado
+  // nacional puede ser lo más importante que llegó esta semana y, si
+  // esto filtrara solo los locales, no asomaría nunca en el Inicio.
+  // Quién lo firma lo dice el rótulo de la tarjeta. Los que anuncian una
+  // actividad que ya pasó (095) no se destacan.
+  const latest = (notExpired: boolean) => {
+    let q = supabase
+      .from("messages")
+      .select("id, date, title, excerpt, is_new, source")
+      .in("source", ["asamblea_local", "asamblea_nacional"]);
+    if (notExpired) {
+      q = q.or(`activity_date.is.null,activity_date.gte.${todayMontevideo()}`);
+    }
+    return q.order("date", { ascending: false }).limit(1).maybeSingle();
+  };
+  let { data, error } = await latest(true);
+  // Sin la 095 la columna no existe: se cae al más reciente, como antes.
+  if (error) ({ data } = await latest(false));
   return (data as Message | null) ?? null;
 }
 

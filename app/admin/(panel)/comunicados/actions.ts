@@ -67,6 +67,8 @@ export async function upsertComunicadoAction(formData: FormData) {
     // 048: "Nuevo" dejó de escribirse a mano (es por lector). Lo que el
     // formulario declara es si pide confirmación de lectura.
     ask_confirmation: formData.get("ask_confirmation") === "on",
+    // 095: el día de la actividad que anuncia; vacío = no vence.
+    activity_date: ((formData.get("activity_date") as string) || "").trim() || null,
   };
 
   if (!payload.date || !payload.title) {
@@ -96,10 +98,11 @@ export async function upsertComunicadoAction(formData: FormData) {
   // La localidad va explícita (no hay trigger de auto-locality en
   // messages desde la 021): la de la Asamblea, o null si es nacional.
   let messageId = id;
-  let error: { message: string } | null = null;
-  if (id) {
-    ({ error } = await supabase.from("messages").update(payload).eq("id", id));
-  } else {
+  const write = async (): Promise<{ message: string } | null> => {
+    if (id) {
+      const res = await supabase.from("messages").update(payload).eq("id", id);
+      return res.error;
+    }
     const res = await supabase
       .from("messages")
       .insert({
@@ -108,8 +111,20 @@ export async function upsertComunicadoAction(formData: FormData) {
       })
       .select("id")
       .single();
-    error = res.error;
     messageId = (res.data as { id: string } | null)?.id ?? null;
+    return res.error;
+  };
+  let error = await write();
+  // Sin la 095 la columna no existe: el comunicado se guarda igual, sin
+  // fecha de actividad, y se avisa.
+  let expiryWarning: string | null = null;
+  if (error && /activity_date/.test(error.message)) {
+    delete payload.activity_date;
+    error = await write();
+    if (!error && formData.get("activity_date")) {
+      expiryWarning =
+        "Se guardó, pero sin la fecha de la actividad: falta aplicar la migración 095.";
+    }
   }
 
   // La pregunta para votar (051), después del comunicado: si falla, el
@@ -149,7 +164,9 @@ export async function upsertComunicadoAction(formData: FormData) {
       ? { tone: "error", message: `Error: ${error.message}` }
       : pollWarning
         ? { tone: "error", message: pollWarning }
-        : { tone: "success", message: id ? "Comunicado actualizado." : "Comunicado publicado." }
+        : expiryWarning
+          ? { tone: "error", message: expiryWarning }
+          : { tone: "success", message: id ? "Comunicado actualizado." : "Comunicado publicado." }
   );
 
   revalidatePath("/admin/comunicados");

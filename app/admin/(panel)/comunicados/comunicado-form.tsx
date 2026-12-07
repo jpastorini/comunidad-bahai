@@ -70,6 +70,22 @@ export function ComunicadoForm({
           </div>
         </div>
 
+        {/* 095: un comunicado que anuncia una actividad se oculta solo
+            de la lista del creyente desde el día siguiente. */}
+        <div className="mt-4">
+          <Field
+            label="Fecha de la actividad"
+            name="activity_date"
+            hint="Opcional. Si el comunicado anuncia una actividad, desde el día siguiente deja de mostrarse en la app (pasa a “Comunicados pasados”). Si dura varios días, el último. Vacío: no se oculta nunca."
+          >
+            <DateInput
+              id="activity_date"
+              name="activity_date"
+              defaultValue={comunicado?.activity_date ?? ""}
+            />
+          </Field>
+        </div>
+
         <div className="mt-4">
           <Field label="Título" name="title" required>
             <TextInput

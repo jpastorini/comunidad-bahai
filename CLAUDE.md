@@ -1806,6 +1806,18 @@ Comunicados" arriba; ocultar o devolver un nacional vuelve a la lista. El
 apuntan a esa pantalla. Datos por `getLocalAnnouncement(id)` (la RLS
 decide si existe; si no, 404).
 
+**Los comunicados de una actividad vencen solos** (migración 095,
+2026-12-07). Campo opcional "Fecha de la actividad" en el formulario
+(`messages.activity_date`, el último día si dura varios). Desde el día
+siguiente —día civil de Montevideo, `isPastActivity()` en
+`lib/announcement-expiry.ts`— el comunicado sale de la lista del creyente
+y de la tarjeta destacada del Inicio, sea de la AEL o de la AEN. No se
+borra ni cambia la RLS: se lista en "Comunicados pasados"
+(`/comunicados?pasados=1`), el link directo sigue abriéndolo y el panel
+lo marca "Ya no se muestra en la app". Sin fecha no vence. Sin la 095,
+guardar con fecha avisa y guarda el resto; las lecturas usan `select("*")`
+y el Inicio reintenta sin el filtro.
+
 ## Programa de la Fiesta (migración 050)
 
 Lo que la Asamblea carga en `/admin/fiestas/[id]` (oraciones,
