@@ -1,6 +1,26 @@
 import { toJpeg, toPng } from "html-to-image";
 
 /**
+ * ⚠️ En Safari (iPhone) y a veces en Chrome de Android, la PRIMERA captura
+ * de un nodo con <img> sale sin las imágenes: html-to-image dibuja un SVG
+ * con las fotos adentro y el navegador lo pinta en el canvas antes de
+ * decodificarlas. No hay error ni aviso: la invitación con "Foto de fondo"
+ * salía con el degradé oscuro sobre blanco y sin la foto (2026-12-09).
+ * El arreglo conocido es una captura de calentamiento, que se descarta:
+ * la segunda ya encuentra las imágenes decodificadas.
+ */
+async function warmUpImages(node: HTMLElement, width: number, height: number) {
+  const imgs = Array.from(node.querySelectorAll("img"));
+  if (imgs.length === 0) return;
+  await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
+  try {
+    await toPng(node, { pixelRatio: 1, width, height, style: { margin: "0" } });
+  } catch {
+    /* la captura de verdad informa el error */
+  }
+}
+
+/**
  * Captura un nodo como JPEG liviano, para GUARDARLO (la imagen de un
  * evento, por ejemplo). El PNG de compartir pesa varios MB con una foto
  * adentro y no pasa por un server action en Vercel (4,5 MB).
@@ -17,6 +37,7 @@ export async function nodeToJpegFile(
         /* noop */
       }
     }
+    await warmUpImages(node, opts.width, opts.height);
     const dataUrl = await toJpeg(node, {
       pixelRatio: 2,
       quality: 0.9,
@@ -70,12 +91,15 @@ export async function shareNodeAsImage(
     // píxeles (un `mx-auto` puede venir como margin-left: 370px), y el
     // clon quedaría empujado hacia adentro del lienzo, recortado.
     const rect = node.getBoundingClientRect();
+    const width = opts.width ?? Math.ceil(rect.width);
+    const height = opts.height ?? Math.ceil(rect.height);
+    await warmUpImages(node, width, height);
     const dataUrl = await toPng(node, {
       pixelRatio: 3,
       cacheBust: true,
       backgroundColor: "#ffffff",
-      width: opts.width ?? Math.ceil(rect.width),
-      height: opts.height ?? Math.ceil(rect.height),
+      width,
+      height,
       style: { margin: "0" },
     });
 
