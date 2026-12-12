@@ -278,7 +278,9 @@ function Lightbox({
       {/* Caption + author */}
       <div className="shrink-0 px-4 pb-1 pt-2 text-white">
         {photo.caption && (
-          <p className="mb-1 text-[13px] leading-snug">{photo.caption}</p>
+          <p className="mb-1 max-h-[calc(22dvh/var(--ui-zoom,1))] overflow-y-auto whitespace-pre-line text-[13px] leading-snug">
+            {photo.caption}
+          </p>
         )}
         <p className="text-[10px] uppercase tracking-wide opacity-70">
           {photo.uploader_name} ·{" "}

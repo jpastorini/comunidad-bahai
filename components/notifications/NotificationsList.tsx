@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { formatDayMonth } from "@/lib/format";
+import { photoGalleryHref } from "@/lib/photo-links";
 import { REACTION_EMOJIS } from "@/lib/reaction-emojis";
 import type {
   ReactionEmoji,
@@ -92,12 +93,9 @@ function NotificationItem({
   thumbnail: string | null;
 }) {
   const isUnread = n.read_at === null;
-  const href =
-    n.event_type && n.event_id
-      ? n.event_type === "calendar"
-        ? `/calendario/${n.event_id}/galeria`
-        : `/fiestas/${n.event_id}/galeria`
-      : "#";
+  const href = n.event_type
+    ? photoGalleryHref(n.event_type, n.event_id)
+    : "#";
 
   let body: React.ReactNode;
   if (n.type === "reaction") {

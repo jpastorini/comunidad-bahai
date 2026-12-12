@@ -3,17 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { requireMember } from "@/lib/auth";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import type { ReactionEmoji } from "@/lib/types";
+import { photoRevalidatePaths } from "@/lib/photo-links";
+import type { PhotoEventType, ReactionEmoji } from "@/lib/types";
 
 type Result = { ok: boolean; error: string | null };
 
 const VALID_EMOJIS: ReactionEmoji[] = ["heart", "pray", "star", "flower"];
 
-function eventPaths(eventType: "calendar" | "feast", eventId: string) {
-  if (eventType === "calendar") {
-    return [`/calendario/${eventId}`, `/calendario/${eventId}/galeria`];
-  }
-  return [`/fiestas/${eventId}`, `/fiestas/${eventId}/galeria`];
+function eventPaths(eventType: PhotoEventType, eventId: string | null) {
+  return photoRevalidatePaths(eventType, eventId);
 }
 
 /** Toggle: si ya existe la (foto, user, emoji) la borra; si no, la inserta. */

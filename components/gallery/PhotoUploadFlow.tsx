@@ -3,7 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { IconCheck, IconChevronLeft, IconSearch } from "../Icons";
+import { DateInput } from "../DateInput";
 import { compressImage } from "./compress-image";
+import { readPhotoDate } from "./exif-date";
+import {
+  LOOSE_NOTE_MAX,
+  PHOTO_CAPTION_MAX,
+  photoDayAnchor,
+} from "@/lib/photo-links";
 import { uploadEventPhotoAction } from "./photo-actions";
 
 export type PickerEvent = {
@@ -28,7 +35,6 @@ type Picked = {
   preview: string;
 };
 
-const MAX_CAPTION_LEN = 140;
 const MAX_FILES = 10;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -54,9 +60,17 @@ export function PhotoUploadFlow({ events }: Props) {
 
   const [picked, setPicked] = useState<Picked[]>([]);
   const [selected, setSelected] = useState<PickerEvent | null>(null);
+  // Sin evento (096): una actividad que no está en el calendario o un
+  // momento de la comunidad. Lleva la fecha en que se sacó y una nota.
+  const [loose, setLoose] = useState(false);
+  const todayIso = useMemo(() => localIso(new Date()), []);
+  const [takenOn, setTakenOn] = useState(todayIso);
+  const takenOnTouched = useRef(false);
+  const exifTried = useRef(false);
   const [query, setQuery] = useState("");
   const [caption, setCaption] = useState("");
   const [consent, setConsent] = useState(false);
+  const captionMax = loose ? LOOSE_NOTE_MAX : PHOTO_CAPTION_MAX;
 
   const [busy, setBusy] = useState(false);
   const [doneCount, setDoneCount] = useState(0);
@@ -100,6 +114,19 @@ export function PhotoUploadFlow({ events }: Props) {
         preview: URL.createObjectURL(f),
       });
     }
+    // La fecha de la foto, si el archivo la trae: propuesta para "¿Cuándo
+    // fue?" mientras la persona no la haya tocado.
+    if (!exifTried.current && incoming.length > 0) {
+      exifTried.current = true;
+      void (async () => {
+        for (const p of incoming) {
+          const d = await readPhotoDate(p.file);
+          if (!d) continue;
+          if (!takenOnTouched.current && d <= todayIso) setTakenOn(d);
+          break;
+        }
+      })();
+    }
     setPicked((prev) => {
       const merged = [...prev, ...incoming];
       if (merged.length > MAX_FILES) {
@@ -122,12 +149,20 @@ export function PhotoUploadFlow({ events }: Props) {
   }
 
   async function handleUpload() {
-    if (!selected) {
+    if (!selected && !loose) {
       setError("Elegí un evento.");
       return;
     }
     if (picked.length === 0) {
       setError("Agregá al menos una foto.");
+      return;
+    }
+    if (loose && !takenOn) {
+      setError("Indicá cuándo fue (dd/mm/aaaa).");
+      return;
+    }
+    if (loose && takenOn > todayIso) {
+      setError("La fecha no puede ser futura.");
       return;
     }
     if (!consent) {
@@ -140,19 +175,26 @@ export function PhotoUploadFlow({ events }: Props) {
 
     let failed = 0;
     let limitHit = false;
+    let firstError: string | null = null;
     for (const item of picked) {
       try {
         const compressed = await compressImage(item.file);
         const fd = new FormData();
-        fd.set("event_type", selected.eventType);
-        fd.set("event_id", selected.eventId);
+        if (loose || !selected) {
+          fd.set("event_type", "libre");
+          fd.set("taken_on", takenOn);
+        } else {
+          fd.set("event_type", selected.eventType);
+          fd.set("event_id", selected.eventId);
+        }
         fd.set("caption", caption);
         fd.set("consent", "on");
         fd.set("file", compressed, compressed.name);
         const res = await uploadEventPhotoAction(fd);
         if (!res.ok) {
           failed += 1;
-          if (res.error && /l[ií]mite/i.test(res.error)) {
+          firstError ??= res.error;
+          if (res.error && /l[ií]mite|migraci[oó]n/i.test(res.error)) {
             limitHit = true;
             setError(res.error);
             break;
@@ -169,15 +211,18 @@ export function PhotoUploadFlow({ events }: Props) {
 
     if (!limitHit && failed === 0) {
       const dest =
-        selected.eventType === "calendar"
-          ? `/calendario/${selected.eventId}/galeria`
-          : `/fiestas/${selected.eventId}/galeria`;
+        loose || !selected
+          ? `/fotos#${photoDayAnchor(takenOn)}`
+          : selected.eventType === "calendar"
+            ? `/calendario/${selected.eventId}/galeria`
+            : `/fiestas/${selected.eventId}/galeria`;
       router.push(dest);
       router.refresh();
     } else if (!limitHit) {
       setError(
         `Se subieron ${picked.length - failed} de ${picked.length}. ` +
-          `Volvé a intentar las que faltaron.`
+          `Volvé a intentar las que faltaron.` +
+          (firstError ? ` (${firstError})` : "")
       );
     }
   }
@@ -286,6 +331,39 @@ export function PhotoUploadFlow({ events }: Props) {
             Aparecen primero los más cercanos a hoy.
           </p>
 
+          <button
+            type="button"
+            onClick={() => {
+              setLoose(true);
+              setSelected(null);
+            }}
+            className={`tap mt-3 flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left ${
+              loose
+                ? "border-terra bg-terra/[0.06]"
+                : "border-dashed border-black/[0.15] bg-card"
+            }`}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gold/15 text-gold-dark">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-semibold text-dark">
+                No está en el calendario
+              </span>
+              <span className="text-[11px] text-muted">
+                Otra actividad o un momento de la comunidad
+              </span>
+            </span>
+            {loose && (
+              <span className="shrink-0 text-terra">
+                <IconCheck size={18} />
+              </span>
+            )}
+          </button>
+
           <div className="relative mt-3">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">
               <IconSearch size={16} />
@@ -311,7 +389,11 @@ export function PhotoUploadFlow({ events }: Props) {
                 <li key={ev.key}>
                   <button
                     type="button"
-                    onClick={() => setSelected(ev)}
+                    onClick={() => {
+                      setSelected(ev);
+                      setLoose(false);
+                      setCaption((c) => c.slice(0, PHOTO_CAPTION_MAX));
+                    }}
                     className={`tap flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left ${
                       isSel
                         ? "border-terra bg-terra/[0.06]"
@@ -390,18 +472,64 @@ export function PhotoUploadFlow({ events }: Props) {
             </div>
           )}
 
+          {loose && (
+            <>
+              <div className="mt-3 flex items-center gap-3 rounded-xl border border-black/[0.07] bg-card px-3 py-2.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px] font-semibold text-dark">
+                    Sin evento del calendario
+                  </span>
+                  <span className="text-[11px] text-muted">
+                    {picked.length} {picked.length === 1 ? "foto" : "fotos"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="tap shrink-0 text-[12px] font-semibold text-terra"
+                >
+                  Cambiar
+                </button>
+              </div>
+
+              <label className="mt-3 block text-[12px] font-semibold text-dark">
+                ¿Cuándo fue?
+                <DateInput
+                  value={takenOn}
+                  max={todayIso}
+                  required
+                  onValueChange={(iso) => {
+                    takenOnTouched.current = true;
+                    setTakenOn(iso);
+                  }}
+                  className="mt-1 w-full rounded-xl border border-black/[0.08] bg-card px-3 py-2.5 text-[13px] font-normal text-dark focus:border-terra focus:outline-none"
+                />
+              </label>
+              <p className="mt-1 text-[10.5px] text-muted">
+                Las fotos se ordenan por esta fecha en Fotos de la comunidad.
+              </p>
+            </>
+          )}
+
           <div className="mt-3">
+            {loose && (
+              <span className="mb-1 block text-[12px] font-semibold text-dark">
+                Nota o detalle
+              </span>
+            )}
             <textarea
               value={caption}
-              onChange={(e) =>
-                setCaption(e.target.value.slice(0, MAX_CAPTION_LEN))
+              onChange={(e) => setCaption(e.target.value.slice(0, captionMax))}
+              rows={loose ? 4 : 2}
+              placeholder={
+                loose
+                  ? "Qué fue, dónde, quiénes estaban… (opcional)"
+                  : "Descripción breve para todas (opcional)"
               }
-              rows={2}
-              placeholder="Descripción breve para todas (opcional)"
               className="w-full rounded-xl border border-black/[0.08] bg-card px-3 py-2 text-[13px] text-dark placeholder:text-muted focus:border-terra focus:outline-none"
             />
             <div className="mt-1 text-right text-[10px] text-muted">
-              {caption.length} / {MAX_CAPTION_LEN}
+              {caption.length} / {captionMax}
             </div>
           </div>
 
@@ -428,7 +556,7 @@ export function PhotoUploadFlow({ events }: Props) {
           {error && <ErrorBox>{error}</ErrorBox>}
 
           <p className="mt-3 text-center text-[10px] text-muted">
-            Las fotos son visibles solo para los creyentes de la comunidad.
+            Las fotos se ven solo dentro de tu comunidad.
           </p>
         </section>
       )}
@@ -471,7 +599,7 @@ export function PhotoUploadFlow({ events }: Props) {
           {step === 2 && (
             <button
               type="button"
-              disabled={!selected}
+              disabled={!selected && !loose}
               onClick={() => {
                 setError(null);
                 setStep(3);
@@ -541,4 +669,10 @@ function ErrorBox({ children }: { children: React.ReactNode }) {
       {children}
     </div>
   );
+}
+
+/** Hoy en el calendario del teléfono, ISO. */
+function localIso(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

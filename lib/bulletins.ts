@@ -1,5 +1,6 @@
 import { getUnifiedCalendarItems } from "./data";
-import { eventMetaKey, resolveEventMeta } from "./event-photos";
+import { photoTitle, resolveEventMeta } from "./event-photos";
+import type { PhotoEventType } from "./types";
 import { createSupabaseAdmin } from "./supabase/admin";
 import { createSupabaseServer, isSupabaseConfigured } from "./supabase/server";
 import type {
@@ -265,8 +266,8 @@ export async function compileBulletinCandidates(
     id: string;
     public_url: string;
     caption: string | null;
-    event_type: "calendar" | "feast";
-    event_id: string;
+    event_type: PhotoEventType;
+    event_id: string | null;
   }>;
   const meta = await resolveEventMeta(photoRows);
   const photos: BulletinPhotoItem[] = photoRows.map((p) => ({
@@ -274,7 +275,7 @@ export async function compileBulletinCandidates(
     url: p.public_url,
     caption: p.caption,
     eventTitle:
-      meta.get(eventMetaKey(p.event_type, p.event_id))?.title ?? "Evento",
+      photoTitle(meta, p.event_type, p.event_id, p.caption),
   }));
 
   return { events, announcements, photos };

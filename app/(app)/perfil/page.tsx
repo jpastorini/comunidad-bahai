@@ -92,10 +92,14 @@ export default async function ProfilePage() {
 
   // Resolver nombres de eventos en una sola query por tipo.
   const calendarIds = Array.from(
-    new Set(myPhotos.filter((p) => p.event_type === "calendar").map((p) => p.event_id))
+    new Set(myPhotos
+        .filter((p) => p.event_type === "calendar" && p.event_id)
+        .map((p) => p.event_id as string))
   );
   const feastIds = Array.from(
-    new Set(myPhotos.filter((p) => p.event_type === "feast").map((p) => p.event_id))
+    new Set(myPhotos
+        .filter((p) => p.event_type === "feast" && p.event_id)
+        .map((p) => p.event_id as string))
   );
 
   const [calendarRows, feastRows] = await Promise.all([

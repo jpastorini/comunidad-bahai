@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { FeaturedPhoto } from "@/lib/event-photos";
+import { photoGalleryHref } from "@/lib/photo-links";
 import { IconGaleria } from "../Icons";
 
 export function FeaturedPhotos({ photos }: { photos: FeaturedPhoto[] }) {
@@ -74,7 +75,5 @@ export function FeaturedPhotos({ photos }: { photos: FeaturedPhoto[] }) {
 }
 
 function galleryHref(p: FeaturedPhoto): string {
-  return p.event_type === "calendar"
-    ? `/calendario/${p.event_id}/galeria`
-    : `/fiestas/${p.event_id}/galeria`;
+  return photoGalleryHref(p.event_type, p.event_id);
 }

@@ -11,9 +11,9 @@
  * Ordenado por timestamp más reciente del grupo.
  */
 
-import { eventMetaKey, resolveEventMeta } from "./event-photos";
+import { eventMetaKey, photoTitle, resolveEventMeta } from "./event-photos";
 import { createSupabaseServer, isSupabaseConfigured } from "./supabase/server";
-import type { EventPhoto } from "./types";
+import type { EventPhoto, PhotoEventType } from "./types";
 
 const GROUPING_WINDOW_HOURS = 6;
 const GROUPING_WINDOW_MS = GROUPING_WINDOW_HOURS * 60 * 60 * 1000;
@@ -23,8 +23,12 @@ const RAW_PHOTO_FETCH = 60; // últimos N uploads para agrupar
 export type FeedPhotoGroup = {
   type: "photos";
   id: string; // clave compuesta única
-  event_type: "calendar" | "feast";
-  event_id: string;
+  event_type: PhotoEventType;
+  event_id: string | null;
+  /** Fecha del momento (096), para ubicar una tanda suelta en /fotos. */
+  taken_on: string | null;
+  /** Nota de la tanda (la de la primera foto). */
+  caption: string | null;
   event_title: string;
   event_when: string | null; // texto con fecha/hora si lo tenemos
   uploader_user_id: string;
@@ -48,24 +52,13 @@ export async function getHomeFeed(limit = 10): Promise<FeedItem[]> {
   // 1) Últimas N fotos (las RLS filtran por localidad).
   const { data: rawPhotos } = await supabase
     .from("event_photos")
-    .select(
-      "id, event_type, event_id, uploader_user_id, uploader_name, public_url, created_at"
-    )
+    // "*" y no una lista: `taken_on` existe recién con la 096, y nombrarlo
+    // sin la migración dejaría el feed vacío.
+    .select("*")
     .order("created_at", { ascending: false })
     .limit(RAW_PHOTO_FETCH);
 
-  const photos = (rawPhotos ?? []) as Array<
-    Pick<
-      EventPhoto,
-      | "id"
-      | "event_type"
-      | "event_id"
-      | "uploader_user_id"
-      | "uploader_name"
-      | "public_url"
-      | "created_at"
-    >
-  >;
+  const photos = (rawPhotos ?? []) as EventPhoto[];
 
   // Agrupación por (event_type, event_id, uploader, bucket de 6h).
   // El bucket se calcula en milisegundos relativos a epoch para que
@@ -74,7 +67,11 @@ export async function getHomeFeed(limit = 10): Promise<FeedItem[]> {
   for (const p of photos) {
     const ts = new Date(p.created_at).getTime();
     const bucket = Math.floor(ts / GROUPING_WINDOW_MS);
-    const key = `${p.event_type}:${p.event_id}:${p.uploader_user_id}:${bucket}`;
+    // Las sueltas se agrupan además por fecha y nota: dos momentos
+    // distintos subidos juntos son dos tandas.
+    const loosePart =
+      p.event_type === "libre" ? `:${p.taken_on ?? ""}:${p.caption ?? ""}` : "";
+    const key = `${p.event_type}:${p.event_id}:${p.uploader_user_id}:${bucket}${loosePart}`;
     let g = groupsMap.get(key);
     if (!g) {
       g = {
@@ -82,6 +79,8 @@ export async function getHomeFeed(limit = 10): Promise<FeedItem[]> {
         id: key,
         event_type: p.event_type,
         event_id: p.event_id,
+        taken_on: p.taken_on ?? null,
+        caption: p.caption,
         event_title: "", // se llena más abajo
         event_when: null,
         uploader_user_id: p.uploader_user_id,
@@ -161,9 +160,12 @@ async function enrichPhotoGroups(groups: FeedPhotoGroup[]) {
   }
 
   for (const g of groups) {
-    const ev = eventMeta.get(eventMetaKey(g.event_type, g.event_id));
-    g.event_title = ev?.title ?? "Evento";
-    g.event_when = ev?.when ?? null;
+    g.event_title = photoTitle(eventMeta, g.event_type, g.event_id, g.caption);
+    if (g.event_type === "libre" || !g.event_id) {
+      g.event_when = g.taken_on ? looseWhen(g.taken_on) : null;
+    } else {
+      g.event_when = eventMeta.get(eventMetaKey(g.event_type, g.event_id))?.when ?? null;
+    }
     g.uploader_avatar_url = avatarMap.get(g.uploader_user_id) ?? null;
     g.reaction_total = g.photo_ids.reduce(
       (sum, id) => sum + (reactionsByPhoto.get(id) ?? 0),
@@ -174,4 +176,17 @@ async function enrichPhotoGroups(groups: FeedPhotoGroup[]) {
       0
     );
   }
+}
+
+const MONTHS_ES = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+];
+
+/** "5 de diciembre" (con el año si no es el corriente). Solo recibe ISO. */
+function looseWhen(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const year = y !== new Date().getFullYear() ? ` de ${y}` : "";
+  return `${d} de ${MONTHS_ES[m - 1]}${year}`;
 }

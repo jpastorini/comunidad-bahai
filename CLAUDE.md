@@ -545,7 +545,39 @@ evento o de una Fiesta para compartir por WhatsApp. Ver la sección
 "Creador de invitaciones" más abajo. ·
 **Asistente de Tesorería** (migración 090, 2026-11-02): Claude dentro del
 panel, que lee el libro y propone movimientos que el tesorero confirma.
-Ver la sección "Asistente de Tesorería" más abajo.
+Ver la sección "Asistente de Tesorería" más abajo. ·
+**Fotos sin evento y Fotos de la comunidad** (migración 096, 2026-12-12):
+hay actividades que la Asamblea no carga en el calendario y la gente no
+tenía dónde subir sus fotos. Decidido con el usuario: fecha del MOMENTO
+(no de subida), las ve toda la comunidad (Amigos de la Fe incluidos), se
+publican al toque, y una pantalla nueva con todas las fotos por fecha.
+- **Modelo**: la misma `event_photos`, con `event_type = 'libre'` y
+  `event_id` nulo (check `event_photos_event_ref_check`), así heredan
+  reacciones, comentarios, lightbox, feed, destacadas, boletín y panel.
+  `taken_on` (date, not null) es la fecha del momento: en una suelta la
+  elige quien sube —el flujo `/fotos/subir` la propone leyendo el EXIF del
+  JPEG ANTES de comprimir (`components/gallery/exif-date.ts`), si no hoy—;
+  en una de evento la pone el servidor con la fecha del evento
+  (`feastCelebration()` para las Fiestas). La 096 rellenó las viejas.
+  La nota es el mismo `caption`, hasta 500 caracteres en una suelta (140 en
+  un evento). La comunidad es la de quien sube (`session.locality`).
+- **A dónde lleva una foto** lo decide `lib/photo-links.ts` (puro):
+  `photoGalleryHref`/`photoEventHref`/`photoRevalidatePaths`. Una suelta va
+  a `/fotos#d-<fecha>`. ⚠️ Si agregás un link a una foto, pasá por ahí: con
+  `event_id` nulo, armar `/calendario/${id}` a mano da `/calendario/null`.
+  El título es `photoTitle()` (`lib/event-photos.ts`): el evento, o
+  `looseTitle(nota)` / "Momento de la comunidad".
+- **`/fotos`** (`app/(app)/fotos/page.tsx`, `getCommunityPhotos`): solo la
+  localidad propia (la RLS también deja ver las nacionales de otras),
+  ordenadas por `taken_on`, un bloque por día y adentro una tanda por
+  evento o por nota suelta, cada una con su `PhotoGrid`. Páginas de 150 que
+  no cortan un día (`?hasta=`). Entrada desde "Todas las fotos →" en la
+  Actividad reciente del Inicio.
+- `social_notifications.event_type` también acepta `'libre'` (lo copian
+  los triggers de la 019). El tope de destacadas es por evento; una suelta
+  no tiene tope.
+⚠️ Sin la 096: subir una suelta avisa "falta aplicar la migración 096", las
+de evento se suben igual (reintenta sin `taken_on`) y `/fotos` avisa.
 
 ## Asistente de Tesorería (migración 090)
 

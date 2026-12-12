@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PhotoGrid } from "@/components/gallery/PhotoGrid";
+import { looseTitle, photoGalleryHref } from "@/lib/photo-links";
 import type { EventPhoto } from "@/lib/types";
 
 type Props = {
@@ -39,13 +40,17 @@ export function MyPhotosSection({
   };
   const groups = new Map<string, Group>();
   for (const p of photos) {
-    const key = `${p.event_type}:${p.event_id}`;
+    // Las sueltas se agrupan por su nota (cada tanda es un momento).
+    const key =
+      p.event_type === "libre"
+        ? `libre:${p.taken_on ?? ""}:${p.caption ?? ""}`
+        : `${p.event_type}:${p.event_id}`;
     if (!groups.has(key)) {
-      const title = eventTitles.get(key) ?? "Evento";
-      const href =
-        p.event_type === "calendar"
-          ? `/calendario/${p.event_id}/galeria`
-          : `/fiestas/${p.event_id}/galeria`;
+      const title =
+        p.event_type === "libre"
+          ? looseTitle(p.caption)
+          : eventTitles.get(key) ?? "Evento";
+      const href = photoGalleryHref(p.event_type, p.event_id, p.taken_on);
       groups.set(key, { key, href, title, photos: [] });
     }
     groups.get(key)!.photos.push(p);

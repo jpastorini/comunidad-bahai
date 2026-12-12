@@ -1,5 +1,6 @@
 import { createSupabaseServer, isSupabaseConfigured } from "./supabase/server";
-import type { EventPhoto } from "./types";
+import { looseTitle } from "./photo-links";
+import type { EventPhoto, PhotoEventType } from "./types";
 
 export const EVENT_PHOTOS_BUCKET = "event-photos";
 
@@ -14,7 +15,11 @@ export const GALLERY_PAGE_SIZE = 50;
 
 /** Campos que necesita la galería (grid + lightbox). */
 const GALLERY_PHOTO_FIELDS =
-  "id, event_type, event_id, uploader_user_id, uploader_name, public_url, caption, locality_id, created_at";
+  "id, event_type, event_id, uploader_user_id, uploader_name, public_url, caption, locality_id, event_title, created_at";
+
+/** Lo mismo más la fecha del momento (096), para /fotos. Aparte, para que las
+ *  galerías de los eventos sigan andando sin la migración. */
+const COMMUNITY_PHOTO_FIELDS = `${GALLERY_PHOTO_FIELDS}, taken_on`;
 
 /**
  * Lista fotos de un evento, paginadas (más recientes primero). Las RLS
@@ -82,8 +87,8 @@ export async function getMonthlyUploadCount(userId: string): Promise<number> {
 export type EventMeta = { title: string; when: string | null };
 
 export function eventMetaKey(
-  eventType: "calendar" | "feast",
-  eventId: string
+  eventType: PhotoEventType,
+  eventId: string | null
 ): string {
   return `${eventType}:${eventId}`;
 }
@@ -106,17 +111,25 @@ function formatEventDate(
 }
 
 export async function resolveEventMeta(
-  refs: Array<{ event_type: "calendar" | "feast"; event_id: string }>
+  refs: Array<{ event_type: PhotoEventType; event_id: string | null }>
 ): Promise<Map<string, EventMeta>> {
   const map = new Map<string, EventMeta>();
   if (refs.length === 0) return map;
   const supabase = createSupabaseServer();
 
   const calendarIds = Array.from(
-    new Set(refs.filter((r) => r.event_type === "calendar").map((r) => r.event_id))
+    new Set(
+      refs
+        .filter((r) => r.event_type === "calendar" && r.event_id)
+        .map((r) => r.event_id as string)
+    )
   );
   const feastIds = Array.from(
-    new Set(refs.filter((r) => r.event_type === "feast").map((r) => r.event_id))
+    new Set(
+      refs
+        .filter((r) => r.event_type === "feast" && r.event_id)
+        .map((r) => r.event_id as string)
+    )
   );
 
   if (calendarIds.length > 0) {
@@ -158,6 +171,90 @@ export async function resolveEventMeta(
   return map;
 }
 
+/** Título que acompaña a una foto: su evento, o la nota si es suelta. */
+export function photoTitle(
+  meta: Map<string, EventMeta>,
+  eventType: PhotoEventType,
+  eventId: string | null,
+  caption?: string | null
+): string {
+  if (eventType === "libre" || !eventId) return looseTitle(caption);
+  return meta.get(eventMetaKey(eventType, eventId))?.title ?? "Evento";
+}
+
+// ─── Fotos de la comunidad, por fecha (096) ──────────────────────
+
+/** Fotos por página en /fotos. */
+export const COMMUNITY_PAGE_SIZE = 150;
+
+export type CommunityPhotosPage = {
+  photos: EventPhoto[];
+  /** Títulos de los eventos, por `eventMetaKey`. */
+  eventTitles: Record<string, string>;
+  /** Fecha (inclusive) desde la que sigue la página anterior, o null. */
+  olderFrom: string | null;
+  /** false si falta la migración 096 (no hay `taken_on`). */
+  ready: boolean;
+};
+
+function dayBefore(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Todas las fotos de la comunidad (de eventos y sueltas), de la fecha del
+ * momento más reciente a la más vieja. Solo las de ESTA localidad: la RLS
+ * también deja ver las que otras comunidades mandaron al boletín nacional.
+ * Una página no corta un día por la mitad: si el último día no entró
+ * entero, queda para la página siguiente (`olderFrom`).
+ */
+export async function getCommunityPhotos(
+  localityId: string,
+  upTo?: string | null
+): Promise<CommunityPhotosPage> {
+  const empty = { photos: [], eventTitles: {}, olderFrom: null };
+  if (!isSupabaseConfigured()) return { ...empty, ready: true };
+  const supabase = createSupabaseServer();
+  let q = supabase
+    .from("event_photos")
+    .select(COMMUNITY_PHOTO_FIELDS)
+    .eq("locality_id", localityId)
+    .order("taken_on", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(COMMUNITY_PAGE_SIZE + 1);
+  if (upTo && /^\d{4}-\d{2}-\d{2}$/.test(upTo)) q = q.lte("taken_on", upTo);
+  const { data, error } = await q;
+  if (error) {
+    if (error.code === "42703") return { ...empty, ready: false };
+    console.error("[getCommunityPhotos] error:", error);
+    return { ...empty, ready: true };
+  }
+  let photos = (data ?? []) as EventPhoto[];
+  let olderFrom: string | null = null;
+  if (photos.length > COMMUNITY_PAGE_SIZE) {
+    photos = photos.slice(0, COMMUNITY_PAGE_SIZE);
+    const last = photos[photos.length - 1].taken_on as string;
+    const first = photos[0].taken_on as string;
+    if (last !== first) {
+      photos = photos.filter((p) => p.taken_on !== last);
+      olderFrom = last;
+    } else {
+      // Un solo día con más fotos que una página: se sigue por el anterior.
+      olderFrom = dayBefore(last);
+    }
+  }
+  const meta = await resolveEventMeta(photos);
+  const eventTitles: Record<string, string> = {};
+  for (const p of photos) {
+    if (p.event_type === "libre" || !p.event_id) continue;
+    const key = eventMetaKey(p.event_type, p.event_id);
+    eventTitles[key] = meta.get(key)?.title ?? p.event_title ?? "Evento";
+  }
+  return { photos, eventTitles, olderFrom, ready: true };
+}
+
 // ─── Destacadas (featured) ───────────────────────────────────────
 
 /** Máximo de fotos que se pueden destacar por evento. */
@@ -167,8 +264,8 @@ export type FeaturedPhoto = {
   id: string;
   public_url: string;
   caption: string | null;
-  event_type: "calendar" | "feast";
-  event_id: string;
+  event_type: PhotoEventType;
+  event_id: string | null;
   event_title: string;
 };
 
@@ -195,13 +292,13 @@ export async function getFeaturedPhotos(
     id: string;
     public_url: string;
     caption: string | null;
-    event_type: "calendar" | "feast";
-    event_id: string;
+    event_type: PhotoEventType;
+    event_id: string | null;
   }>;
   const meta = await resolveEventMeta(rows);
   return rows.map((r) => ({
     ...r,
-    event_title: meta.get(eventMetaKey(r.event_type, r.event_id))?.title ?? "Evento",
+    event_title: photoTitle(meta, r.event_type, r.event_id, r.caption),
   }));
 }
 
@@ -229,8 +326,8 @@ export type BulletinPhoto = {
   caption: string | null;
   uploader_name: string;
   created_at: string;
-  event_type: "calendar" | "feast";
-  event_id: string;
+  event_type: PhotoEventType;
+  event_id: string | null;
   event_title: string;
   locality_id: string;
   locality_name: string;
@@ -268,8 +365,8 @@ export async function getNationalBulletinPhotos(
     caption: string | null;
     uploader_name: string;
     created_at: string;
-    event_type: "calendar" | "feast";
-    event_id: string;
+    event_type: PhotoEventType;
+    event_id: string | null;
     event_title: string | null;
     locality_id: string;
   }>;
@@ -284,7 +381,8 @@ export async function getNationalBulletinPhotos(
     created_at: r.created_at,
     event_type: r.event_type,
     event_id: r.event_id,
-    event_title: r.event_title ?? "Evento",
+    event_title:
+      r.event_type === "libre" ? looseTitle(r.caption) : r.event_title ?? "Evento",
     locality_id: r.locality_id,
     locality_name: localityNames.get(r.locality_id) ?? "Comunidad",
   }));
@@ -299,8 +397,8 @@ export type AdminPhoto = {
   uploader_name: string;
   uploader_user_id: string;
   created_at: string;
-  event_type: "calendar" | "feast";
-  event_id: string;
+  event_type: PhotoEventType;
+  event_id: string | null;
   event_title: string;
   event_when: string | null;
   featured: boolean;
@@ -330,8 +428,8 @@ export async function getAdminPhotos(
     uploader_name: string;
     uploader_user_id: string;
     created_at: string;
-    event_type: "calendar" | "feast";
-    event_id: string;
+    event_type: PhotoEventType;
+    event_id: string | null;
     featured: boolean;
     visibility: "locality" | "national";
   }>;
@@ -340,7 +438,7 @@ export async function getAdminPhotos(
     const m = meta.get(eventMetaKey(r.event_type, r.event_id));
     return {
       ...r,
-      event_title: m?.title ?? "Evento",
+      event_title: photoTitle(meta, r.event_type, r.event_id, r.caption),
       event_when: m?.when ?? null,
     };
   });

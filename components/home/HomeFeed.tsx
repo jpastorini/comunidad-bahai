@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Avatar } from "@/components/Avatar";
 import { formatDayMonth } from "@/lib/format";
+import { photoEventHref, photoGalleryHref } from "@/lib/photo-links";
 import type { FeedItem, FeedPhotoGroup } from "@/lib/feed";
 
 type Props = {
@@ -15,6 +16,12 @@ export function HomeFeed({ items }: Props) {
         <h2 className="text-[13.5px] font-semibold text-dark">
           Actividad reciente
         </h2>
+        <Link
+          href="/fotos"
+          className="tap text-[11.5px] font-semibold text-terra hover:underline"
+        >
+          Todas las fotos →
+        </Link>
       </div>
       <ul className="flex flex-col gap-2.5">
         {items.map((item) => (
@@ -26,14 +33,17 @@ export function HomeFeed({ items }: Props) {
 }
 
 function PhotoGroupCard({ group }: { group: FeedPhotoGroup }) {
-  const galleryHref =
-    group.event_type === "calendar"
-      ? `/calendario/${group.event_id}/galeria`
-      : `/fiestas/${group.event_id}/galeria`;
-  const eventDetailHref =
-    group.event_type === "calendar"
-      ? `/calendario/${group.event_id}`
-      : `/fiestas/${group.event_id}`;
+  const loose = group.event_type === "libre";
+  const galleryHref = photoGalleryHref(
+    group.event_type,
+    group.event_id,
+    group.taken_on
+  );
+  const eventDetailHref = photoEventHref(
+    group.event_type,
+    group.event_id,
+    group.taken_on
+  );
 
   return (
     <li className="overflow-hidden rounded-2xl bg-card shadow-card">
@@ -57,7 +67,9 @@ function PhotoGroupCard({ group }: { group: FeedPhotoGroup }) {
           href={eventDetailHref}
           className="mt-2 inline-flex items-center gap-1 text-[11.5px] font-semibold text-terra hover:underline"
         >
-          {photoCountLabel(group.photo_count)} a {group.event_title}
+          {photoCountLabel(group.photo_count)}
+          {loose ? " · " : " a "}
+          {group.event_title}
         </Link>
         {group.event_when && (
           <div className="text-[10.5px] text-muted">{group.event_when}</div>

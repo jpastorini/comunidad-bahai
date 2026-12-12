@@ -28,7 +28,8 @@ export async function setPhotoFeaturedAction(
     return { ok: false, error: "No tenés permiso sobre esta foto." };
   }
 
-  if (featured) {
+  // Una foto suelta (096) no tiene evento: no hay tope que contar.
+  if (featured && photo.event_id) {
     const { count } = await supabase
       .from("event_photos")
       .select("id", { count: "exact", head: true })

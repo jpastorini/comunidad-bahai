@@ -547,12 +547,15 @@ export type FeastSuggestion = {
 };
 
 // ─── Galería de fotos por evento (Fase 1) ────────────────────────
+/** 'calendar' para filas de calendar_events (incluye Días Sagrados),
+ *  'feast' para Fiestas, 'libre' para una foto sin evento (096). */
+export type PhotoEventType = "calendar" | "feast" | "libre";
+
 export type EventPhoto = {
   id: string;
-  /** 'calendar' para filas de calendar_events (incluye Días Sagrados),
-   *  'feast' para Fiestas. */
-  event_type: "calendar" | "feast";
-  event_id: string;
+  event_type: PhotoEventType;
+  /** Nulo solo en una foto suelta ('libre'). */
+  event_id: string | null;
   uploader_user_id: string;
   uploader_name: string;
   storage_path: string;
@@ -564,6 +567,10 @@ export type EventPhoto = {
   featured: boolean;
   file_size_bytes: number | null;
   mime_type: string | null;
+  /** Fecha del momento, ISO (096). Ordena la pantalla Fotos. */
+  taken_on?: string;
+  /** Título del evento guardado al subir (032); nulo en una suelta. */
+  event_title?: string | null;
   created_at: string;
 };
 
@@ -605,7 +612,7 @@ export type SocialNotification = {
   actor_name: string;
   type: SocialNotificationType;
   photo_id: string | null;
-  event_type: "calendar" | "feast" | null;
+  event_type: PhotoEventType | null;
   event_id: string | null;
   emoji: ReactionEmoji | null;
   preview: string | null;
